@@ -1,0 +1,286 @@
+function processInbound() {
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  const rawSheet = ss.getSheetByName("RAW_DATA");
+
+  let calcSheet = ss.getSheetByName("CALCULOS");
+
+  if (!calcSheet) {
+    calcSheet = ss.insertSheet("CALCULOS");
+  }
+
+  calcSheet.clear();
+
+  // =====================================================
+  // LER DADOS
+  // =====================================================
+
+  const rawData = rawSheet.getDataRange().getValues();
+
+  // =====================================================
+  // REMOVER 8 PRIMEIRAS LINHAS
+  // =====================================================
+
+  const data = rawData.slice(8);
+
+  // =====================================================
+  // CABEÇALHOS
+  // =====================================================
+
+  const headers = data[0];
+
+  const rows = data.slice(1);
+
+  // =====================================================
+  // MAPEAR COLUNAS
+  // =====================================================
+
+  const idxETA = headers.indexOf("ETA PLAN");
+  const idxArrived = headers.indexOf("H ARRIVED");
+  const idxUnload = headers.indexOf("H DESCARGA");
+  const idxDriver = headers.indexOf("DRIVER");
+  const idxPlate = headers.indexOf("PLACA");
+  const idxOrigin = headers.indexOf("ORIGEM");
+
+  // =====================================================
+  // OUTPUT
+  // =====================================================
+
+  const output = [[
+  "DATA",
+  "DRIVER",
+  "PLACA",
+  "ORIGEM",
+  "ETA",
+  "ARRIVED",
+  "DESCARGA",
+  "ANTECIP_MIN",
+  "ANTECIP.",
+  "TEMPO_FILA_MIN",
+  "TEMPO_FILA",
+  "STATUS",
+  "FAIXA_HORARIO"
+]];
+
+  // =====================================================
+  // PROCESSAR LINHAS
+  // =====================================================
+
+  rows.forEach(row => {
+
+    const eta = parseBrazilDate(row[idxETA]);
+    const arrived = parseBrazilDate(row[idxArrived]);
+    const unload = parseBrazilDate(row[idxUnload]);
+
+    if (!eta || !arrived || !unload) return;
+
+    // =================================================
+    // DELAY
+    // =================================================
+
+    const delayMin =
+    (arrived - eta) / 60000;
+
+    // =================================================
+    // FILA
+    // =================================================
+
+    const queueMin =
+      (unload - arrived) / 60000;
+
+    // =================================================
+    // STATUS
+    // =================================================
+
+    let status = " OK ✓";
+
+    if (queueMin > 480) {
+      status = "🔴 CRÍTICO";
+    }
+    else if (queueMin > 300) {
+      status = "🟡 ALTO";
+    }
+
+    // =================================================
+    // FAIXA HORÁRIO
+    // =================================================
+
+    const hour = new Date(arrived).getHours();
+
+    let faixa = "";
+
+    if (hour < 6) {
+      faixa = "00:00-06:00";
+    }
+    else if (hour < 12) {
+      faixa = "06:00-12:00";
+    }
+    else if (hour < 18) {
+      faixa = "12:00-18:00";
+    }
+    else {
+      faixa = "18:00-23:59";
+    }
+
+    // =================================================
+    // DATA
+    // =================================================
+
+    const dataStr =
+      Utilities.formatDate(
+        new Date(arrived),
+        Session.getScriptTimeZone(),
+        "dd/MM/yyyy"
+      );
+
+    // =================================================
+    // OUTPUT
+    // =================================================
+
+          output.push([
+      dataStr,
+      row[idxDriver],
+      row[idxPlate],
+      row[idxOrigin],
+
+      formatDateBR(eta),
+      formatDateBR(arrived),
+      formatDateBR(unload),
+
+      Math.round(delayMin),
+      formatDelay(delayMin),
+
+      Math.round(queueMin),
+      formatMinutes(queueMin),
+
+      status,
+      faixa
+    ]);
+  });
+
+  // =====================================================
+  // ESCREVER
+  // =====================================================
+
+  calcSheet
+    .getRange(1,1,output.length,output[0].length)
+    .setValues(output);
+
+  calcSheet.autoResizeColumns(1,11);
+
+  SpreadsheetApp.getUi().alert(
+    "CALCULOS gerado com sucesso!"
+  );
+}
+
+ // =====================================================
+  // Formato de Hora Brazil
+  // =====================================================
+
+function parseBrazilDate(str) {
+
+  if (!str) return null;
+
+  str = String(str).trim();
+
+  // Exemplo:
+  // 15/05 08:24
+
+  const currentYear = 2026;
+
+  const parts = str.split(" ");
+
+  if (parts.length < 2) return null;
+
+  const datePart = parts[0];
+  const timePart = parts[1];
+
+  const [day, month] = datePart.split("/");
+  const [hour, minute] = timePart.split(":");
+
+  return new Date(
+    currentYear,
+    parseInt(month) - 1,
+    parseInt(day),
+    parseInt(hour),
+    parseInt(minute)
+  );
+}
+ // =====================================================
+  // Formato de Hora #d #h #m
+  // =====================================================
+
+function formatMinutes(totalMinutes) {
+
+  if (isNaN(totalMinutes)) return "";
+
+  totalMinutes = Math.round(totalMinutes);
+
+  const days = Math.floor(totalMinutes / 1440);
+
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+
+  const minutes = totalMinutes % 60;
+
+  let result = "";
+
+  if (days > 0) {
+    result += days + "d ";
+  }
+
+  if (hours > 0) {
+    result += hours + "h ";
+  }
+
+  result += minutes + "min";
+
+  return result.trim();
+}
+ // =====================================================
+  // Formato de Hora
+  // =====================================================
+function formatDelay(minutes) {
+
+  if (isNaN(minutes)) return "";
+
+  minutes = Math.round(minutes);
+
+  const absMin = Math.abs(minutes);
+
+  const h = Math.floor(absMin / 60);
+
+  const m = absMin % 60;
+
+  const sign = minutes < 0 ? "+" : "-";
+
+  return `${sign}${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+ // =====================================================
+  // Formato de date
+  // =====================================================
+
+  function formatDateBR(date) {
+
+  return Utilities.formatDate(
+    date,
+    Session.getScriptTimeZone(),
+    "dd/MM HH:mm"
+  );
+}
+ // =====================================================
+  // Triger manual para cada ves que importe o cambie algo 
+  // =====================================================
+
+
+function autoProcess(e) {
+
+  const sheet = e.source.getActiveSheet();
+
+  if (sheet.getName() === "RAW_DATA") {
+
+    processInbound();
+
+  }
+}
